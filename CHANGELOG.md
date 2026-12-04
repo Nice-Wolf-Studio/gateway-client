@@ -3,6 +3,35 @@
 The version follows semantic versioning; before 1.0.0 a breaking change
 raises the minor version.
 
+## [0.6.0] - Unreleased
+
+Multi-node services: several processes register the same service, each as
+its own node. Additive to service contract version 2; a service that sets no
+node sends exactly the `register` frame of 0.5.0.
+
+### Added
+
+- Optional node name and priority: `GatewayService(..., node="mac", node_priority=10)`
+  / `Config.load(node=..., node_priority=...)`, or the environment variables
+  `SERVICE_NODE` and `SERVICE_NODE_PRIORITY` (arguments win; a blank variable is
+  unset). `Config.node` / `Config.node_priority` and `GatewayService.node`.
+- Checked locally with the gateway's rules (`ConfigError` at start instead of a
+  `rejected` loop): the node matches `^[a-z0-9][a-z0-9-]{0,31}$`; the priority is an
+  integer from 0 to 1000 (lower = preferred default node) and needs a node.
+  `check_node()` / `check_node_priority()` are exported.
+- The `register` frame carries `"node"` only when a node is set, and
+  `"node_priority"` only when a priority is also set (absent = the gateway's default,
+  100). Every re-registration on the same connection (`update(...)`) sends the same
+  node, since both come from the frozen `Config`.
+- A tool may carry `"_meta": {"wolf/route_arg": "<argument>"}` (`ROUTE_ARG_META`):
+  when the caller picks no node and that argument's value is `"<node>:<rest>"` naming
+  a connected node, the gateway routes the call there and forwards the argument
+  unchanged. `Declaration.build` checks that `_meta` is an object and that
+  `wolf/route_arg` names a property of the tool's `inputSchema`.
+- All nodes of one service share the service credential and the same key pair (the
+  gateway stores one public key per service). Callers may pass `wolf_node` in tool
+  arguments to pick a node; the gateway strips it, so services never see it.
+
 ## [0.5.0] - 2026-11-16
 
 Typed agent persona on the caller.

@@ -4,9 +4,9 @@ it sends, reply shaping and reconnect backoff.
 Service contract version 2 (mcp-gateway `development`, `gateway/contract.py`
 and `gateway/protocol.py`; docs/spec.md Interface): the `register` frame is
 `{type, contract_version: 2, service, credential, public_key,
-accepts_caller: true, tools, resources}`, plus the optional `instructions`
-and `prompts` (additive; sent only when the service gives them, so a frame
-without them is unchanged). Version 2 has no `roles` or
+accepts_caller: true, tools, resources}`, plus the optional `instructions`,
+`prompts`, `node` and `node_priority` (additive; sent only when the service
+gives them, so a frame without them is unchanged). Version 2 has no `roles` or
 `roles_version`; the gateway refuses a version 1 registration with
 `unsupported_contract`. There is no legacy (pre-contract) protocol.
 """
@@ -64,6 +64,51 @@ def _check_annotations(i: int, annotations: Any) -> None:
     for hint in ANNOTATION_HINTS:
         if hint in annotations and not isinstance(annotations[hint], bool):
             raise ValueError(f"tools[{i}] annotations.{hint} must be a boolean")
+
+
+# Multi-node services: several processes register the same service, each
+# under its own node name (same credential and key pair). The gateway's rule.
+NODE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+MIN_NODE_PRIORITY = 0
+MAX_NODE_PRIORITY = 1000
+DEFAULT_NODE_PRIORITY = 100  # the gateway's default when `node_priority` is absent
+# A tool's `_meta` key naming the argument whose `"<node>:<rest>"` value lets
+# the gateway route a call to that node (the argument is forwarded unchanged).
+ROUTE_ARG_META = "wolf/route_arg"
+
+
+def check_node(node: Any) -> str:
+    """A node name: `[a-z0-9][a-z0-9-]{0,31}`. Raises ValueError."""
+    if not isinstance(node, str) or NODE_NAME.fullmatch(node) is None:
+        raise ValueError(f"node must match [a-z0-9][a-z0-9-]{{0,31}} (got {node!r})")
+    return node
+
+
+def check_node_priority(priority: Any) -> int:
+    """A node priority: an int from 0 to 1000 (lower is preferred). Raises
+    ValueError."""
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        raise ValueError(f"node_priority must be an integer (got {priority!r})")
+    if not MIN_NODE_PRIORITY <= priority <= MAX_NODE_PRIORITY:
+        raise ValueError(f"node_priority must be from {MIN_NODE_PRIORITY} to "
+                         f"{MAX_NODE_PRIORITY} (got {priority})")
+    return priority
+
+
+def _check_meta(i: int, tool: dict[str, Any]) -> None:
+    """A tool's optional `_meta`: an object; its `wolf/route_arg`, when
+    present, names a property of the tool's inputSchema."""
+    meta = tool["_meta"]
+    if not isinstance(meta, dict):
+        raise ValueError(f"tools[{i}] _meta must be an object")
+    if ROUTE_ARG_META in meta:
+        arg = meta[ROUTE_ARG_META]
+        props = tool["inputSchema"].get("properties")
+        if not _nonempty_str(arg):
+            raise ValueError(f"tools[{i}] _meta.{ROUTE_ARG_META} must be a non-empty string")
+        if not (isinstance(props, dict) and arg in props):
+            raise ValueError(f"tools[{i}] _meta.{ROUTE_ARG_META} {arg!r} is not a "
+                             "property of its inputSchema")
 
 
 # Server instructions: at most this many characters (the gateway's own cap,
@@ -172,6 +217,8 @@ class Declaration:
                 raise ValueError(f"tools[{i}] inputSchema is invalid: {exc}") from None
             if "annotations" in tool:
                 _check_annotations(i, tool["annotations"])
+            if "_meta" in tool:
+                _check_meta(i, tool)
             if tool["name"] in tool_names:
                 raise ValueError(f"tool {tool['name']!r} declared twice")
             tool_names.add(tool["name"])
@@ -212,9 +259,19 @@ class Declaration:
 
     # --- frames ------------------------------------------------------------------
 
-    def register(self, service: str, credential: str, public_key: str) -> dict[str, Any]:
+    def register(self, service: str, credential: str, public_key: str, *,
+                 node: str | None = None,
+                 node_priority: int | None = None) -> dict[str, Any]:
         """The contract v2 `register` frame. `instructions` and `prompts` are
-        included only when declared."""
+        included only when declared, `node` only when given and
+        `node_priority` only with a node (absent = the gateway's default,
+        100). Raises ValueError on a bad node or priority."""
+        if node is None and node_priority is not None:
+            raise ValueError("node_priority needs a node")
+        if node is not None:
+            check_node(node)
+        if node_priority is not None:
+            check_node_priority(node_priority)
         frame = {
             "type": "register",
             "contract_version": CONTRACT_VERSION,
@@ -229,6 +286,10 @@ class Declaration:
             frame["instructions"] = self.instructions
         if self.prompts:
             frame["prompts"] = list(self.prompts)
+        if node is not None:
+            frame["node"] = node
+            if node_priority is not None:
+                frame["node_priority"] = node_priority
         return frame
 
 
