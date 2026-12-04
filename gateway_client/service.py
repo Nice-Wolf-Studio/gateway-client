@@ -250,7 +250,10 @@ class GatewayService:
 
     Configuration comes from `config`, else from keyword arguments
     (`url`, `service_name`, `credential`, `private_key`, `private_key_file`,
-    `jwks_url`) over the environment (see `Config`).
+    `jwks_url`, `node`, `node_priority`) over the environment (see `Config`).
+    `node` makes this process one node of a multi-node service: every node
+    shares the service's credential and key pair, and the gateway routes
+    calls between them (`node_priority`, 0..1000, lower = preferred).
 
     Caller-token checks: `token_leeway` (seconds of clock skew allowed on
     `exp`, default 10), `jwks_min_refetch_interval` (default 10 s) and
@@ -489,7 +492,8 @@ class GatewayService:
                 self._decl = new
                 return
             cfg = self.config
-            frame = new.register(cfg.service_name, cfg.credential, cfg.key.public_b64)
+            frame = new.register(cfg.service_name, cfg.credential, cfg.key.public_b64,
+                                 **self._node_fields())
             future = asyncio.get_running_loop().create_future()
             self._pending_register = future
             try:
@@ -535,9 +539,22 @@ class GatewayService:
 
     # --- connection ------------------------------------------------------------------
 
+    def _node_fields(self) -> dict[str, Any]:
+        """`node` / `node_priority` for every `register` frame of this
+        service. They come from the (frozen) config, so a re-registration on
+        the same connection always names the same node."""
+        cfg = self.config
+        return {"node": cfg.node, "node_priority": cfg.node_priority}
+
+    @property
+    def node(self) -> str | None:
+        """The node name this service registers as, or None (single node)."""
+        return self.config.node
+
     def _register_frame(self) -> dict[str, Any]:
         cfg = self.config
-        return self._decl.register(cfg.service_name, cfg.credential, cfg.key.public_b64)
+        return self._decl.register(cfg.service_name, cfg.credential, cfg.key.public_b64,
+                                   **self._node_fields())
 
     async def _attempt(self) -> _Attempt:
         """One connection: register, then serve until it ends."""
@@ -627,9 +644,11 @@ class GatewayService:
         self._backoff.reset()
         self._get_registered_event().set()
         d = self._decl
-        log.info("registered as service %r (contract v2): %d tool(s), %d resource(s), "
+        log.info("registered as service %r%s (contract v2): %d tool(s), %d resource(s), "
                  "%d prompt(s), instructions %s, kid %s; caller tokens checked against "
-                 "%s", self.config.service_name, len(d.tools), len(d.resources),
+                 "%s", self.config.service_name,
+                 f" node {self.config.node!r}" if self.config.node else "",
+                 len(d.tools), len(d.resources),
                  len(d.prompts), "set" if d.instructions else "none", self.kid,
                  self.jwks_url)
 

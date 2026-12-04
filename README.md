@@ -113,8 +113,8 @@ where something downstream must check it itself, and never log it.
 ## Configuration
 
 Keyword arguments to `GatewayService(...)` (`url`, `service_name`,
-`credential`, `private_key`, `private_key_file`, `jwks_url`) win over the
-environment. Passing both `config=` and any of them is a `TypeError`.
+`credential`, `private_key`, `private_key_file`, `jwks_url`, `node`,
+`node_priority`) win over the environment. Passing both `config=` and any of them is a `TypeError`.
 
 | Variable | Meaning |
 |---|---|
@@ -124,6 +124,21 @@ environment. Passing both `config=` and any of them is a `TypeError`.
 | `SERVICE_PRIVATE_KEY` | base64url raw X25519 private key. |
 | `SERVICE_PRIVATE_KEY_FILE` | File holding that key; created with mode 0600 if it does not exist. |
 | `GATEWAY_JWKS_URL` | The gateway's key set. Default: derived from `GATEWAY_BACKEND_URL` (`wss://host/backend` -> `https://host/.well-known/jwks.json`, `ws://` -> `http://`). |
+| `SERVICE_NODE` | Optional node name, `^[a-z0-9][a-z0-9-]{0,31}$`: this process is one node of a multi-node service. Unset = a single-node registration (unchanged). |
+| `SERVICE_NODE_PRIORITY` | Optional, 0 to 1000, lower = the preferred default node (gateway default 100). Needs `SERVICE_NODE`. |
+
+### Multi-node services
+
+Several processes may register the same service at once, each with its own
+`node` (for example `mac` and `pc`). Every node uses the **same**
+`SERVICE_CREDENTIAL` and the **same** key pair (copy the key file; the
+gateway pins one public key per service). The `register` frame carries
+`node` (and `node_priority`) only when set; re-registrations on the same
+connection always send the same node. A tool spec may name an argument the
+gateway routes on with `"_meta": {"wolf/route_arg": "job_id"}`: when the
+caller picks no node and the value is `"<node>:<rest>"` naming a connected
+node, the call goes to that node with the argument unchanged. Callers may
+also pass `wolf_node`, which the gateway strips before forwarding.
 
 With neither key variable set, a key pair is generated and the private key is
 printed **once** to stderr with instructions. The gateway pins the public key

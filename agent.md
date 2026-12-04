@@ -54,6 +54,10 @@ When a frame arrives, `GatewayService._reply` enforces this strict precedence:
 - **Structured call tracing**: routed requests emit `call.start` and `call.end` events capturing `request_id`, `tool`/`uri`, `principal`, `app`, `duration_ms`, and `outcome` (including `outcome="cancelled"` when an in-flight handler is cancelled). Setting `GATEWAY_LOG_FORMAT=json` outputs structured JSON logs.
 - **Context helper**: `current_request_id()` returns the active request ID inside handlers across async boundaries, and `None` outside.
 
+### 3.3a. Multi-node services
+- `Config.node` / `Config.node_priority` (args `node=`, `node_priority=`, env `SERVICE_NODE`, `SERVICE_NODE_PRIORITY`) are validated locally (`check_node`: `^[a-z0-9][a-z0-9-]{0,31}$`; `check_node_priority`: int 0..1000, needs a node) and sent in `register` only when set (`node_priority` only with a node). Both come from the frozen config, so every re-registration on a connection names the same node. A frame without a node is byte-for-byte the pre-0.6.0 frame.
+- A tool's optional `_meta` must be an object; `_meta["wolf/route_arg"]` must name a property of its `inputSchema`.
+
 ### 3.4. Application Tool Errors (`isError=True`)
 - Handlers can return `ToolResult(content=..., isError=True)` or a dict whose keys are a subset of `{"content", "isError", "is_error"}` with `"content"` present and a boolean error flag. Plain domain dicts with `"is_error"`/`"isError"` and extra keys (or missing `"content"`) are serialized intact as normal tool results. Plain JSON lists (whose elements are not MCP content blocks) are wrapped into a single text block / JSON resource content entry.
 - In `none` mode, the frame carries `"is_error": True`.

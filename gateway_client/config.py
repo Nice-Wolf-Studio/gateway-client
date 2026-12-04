@@ -9,6 +9,8 @@
 | `SERVICE_PRIVATE_KEY_FILE` | A file holding it (read if present, created 0600 if not). |
 | `GATEWAY_JWKS_URL` | The gateway's key set for GW-3 caller tokens (default: derived from `GATEWAY_BACKEND_URL`, `wss://host/backend` -> `https://host/.well-known/jwks.json`). |
 | `SERVICE_PIN_STORE_FILE` | Optional file path for persisting end-to-end downgrade pins across restarts. |
+| `SERVICE_NODE` | Optional node name (`[a-z0-9][a-z0-9-]{0,31}`): register as one node of a multi-node service. Unset = a single-node registration. |
+| `SERVICE_NODE_PRIORITY` | Optional node priority, an integer from 0 to 1000 (lower = preferred default node; the gateway's default is 100). Needs `SERVICE_NODE`. |
 
 When neither key variable is set, a key pair is generated and the private
 key printed ONCE to stderr with instructions; the gateway pins the public key
@@ -28,6 +30,7 @@ from urllib.parse import urlsplit
 from .caller_token import jwks_url_for
 from .e2e import KeyPair
 from .errors import ConfigError
+from .protocol import check_node, check_node_priority
 
 DEFAULT_URL = "ws://127.0.0.1:8000/backend"
 
@@ -40,6 +43,8 @@ class Config:
     key: KeyPair
     jwks_url: str | None = None
     pin_store_file: Path | None = None
+    node: str | None = None
+    node_priority: int | None = None
 
     @property
     def key_set_url(self) -> str:
@@ -52,6 +57,8 @@ class Config:
              private_key_file: str | os.PathLike | None = None,
              jwks_url: str | None = None,
              pin_store_file: str | os.PathLike | None = None,
+             node: str | None = None,
+             node_priority: int | str | None = None,
              env: Mapping[str, str] | None = None,
              stderr: TextIO | None = None) -> "Config":
         """Arguments win over the environment. Raises ConfigError."""
@@ -90,8 +97,42 @@ class Config:
             pin_path = Path(raw_pin) if raw_pin else None
         if pin_path is not None and pin_path.is_dir():
             raise ConfigError(f"SERVICE_PIN_STORE_FILE {pin_path} is a directory")
+        node, node_priority = _load_node(node, node_priority, env)
         return cls(url=url, service_name=service_name, credential=credential, key=key,
-                   jwks_url=jwks_url, pin_store_file=pin_path)
+                   jwks_url=jwks_url, pin_store_file=pin_path,
+                   node=node, node_priority=node_priority)
+
+
+def _load_node(node: str | None, priority: int | str | None,
+               env: Mapping[str, str]) -> tuple[str | None, int | None]:
+    """The node name and priority, arguments over `SERVICE_NODE` /
+    `SERVICE_NODE_PRIORITY`. An unset or blank variable is unset; a blank
+    argument is an error. A priority needs a node."""
+    if node is None:
+        node = (env.get("SERVICE_NODE") or "").strip() or None
+    elif not isinstance(node, str):
+        raise ConfigError(f"SERVICE_NODE must be a string (got {node!r})")
+    if node is not None:
+        try:
+            check_node(node)
+        except ValueError:
+            raise ConfigError("SERVICE_NODE must match [a-z0-9][a-z0-9-]{0,31} "
+                              f"(got {node!r})") from None
+    if priority is None:
+        priority = (env.get("SERVICE_NODE_PRIORITY") or "").strip() or None
+    if isinstance(priority, str):
+        text = priority.strip()
+        if not text.lstrip("-+").isdigit() or not text.isascii():
+            raise ConfigError(f"SERVICE_NODE_PRIORITY must be an integer (got {priority!r})")
+        priority = int(text)
+    if priority is not None:
+        try:
+            check_node_priority(priority)
+        except ValueError as exc:
+            raise ConfigError(f"SERVICE_NODE_PRIORITY: {exc}") from None
+        if node is None:
+            raise ConfigError("SERVICE_NODE_PRIORITY needs SERVICE_NODE")
+    return node, priority
 
 
 def _load_key(private_key: str | KeyPair | None, key_file: str | os.PathLike | None,
